@@ -114,6 +114,7 @@ function exForParts(parts,p){
 const rxText=e=>e.unit==='分鐘'?`${e.min}–${e.max} 分鐘`:`${e.sets} × ${e.min}–${e.max}${e.unit==='秒'?' 秒':''}`;
 
 /* ---------- state ---------- */
+const APP_VERSION='2026-12-20 · 我的健身房';
 const S={tab:LS.get('ft-tab','today'),mode:'loading',col:null,loaded:false,profile:null,workouts:[],bw:[],meals:[],
   session:null,auth:'loading',user:null,login:{mode:'in',email:'',err:'',msg:'',busy:false},rest:null,openW:null,confirmDel:null,banner:'',sample:undefined,
   ai:{text:'',busy:false,err:'',q:''}};
@@ -1089,7 +1090,8 @@ function vMe(){
   <div class="spacer"></div><div class="row wrap"><button class="btn sm" data-act="copy">複製備份（JSON）</button><button class="btn sm ghost" data-act="importOpen">匯入備份</button></div>
   ${S.importOpen?`<div class="small muted" style="margin-top:10px">把舊版「複製備份」得到的內容貼在這裡：</div><textarea class="tx" id="importText" style="margin-top:6px;min-height:110px" placeholder='{"profile":…,"workouts":[…]}'></textarea><div class="spacer"></div><button class="btn sm acc" data-act="importGo" ${S.importBusy?'disabled':''}>${S.importBusy?'匯入中…':'開始匯入'}</button>`:''}
   ${S.profile&&S.profile.swaps&&Object.keys(S.profile.swaps).length?`<button class="btn sm ghost" data-act="resetSwaps">還原預設動作</button>`:''}</div>
-  <div class="card small muted">這個 App 的建議是一般性的訓練原則，不取代醫師或合格教練的專業評估。有傷病史或身體不適時請先諮詢專業人士。</div>`;
+  <div class="card small muted">這個 App 的建議是一般性的訓練原則，不取代醫師或合格教練的專業評估。有傷病史或身體不適時請先諮詢專業人士。</div>
+  <div class="tiny muted" style="text-align:center;margin:4px 0 12px">版本 ${APP_VERSION}</div>`;
 }
 
 /* ---------- events ---------- */
