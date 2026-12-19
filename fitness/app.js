@@ -73,7 +73,7 @@ const wIn=(kg,u)=>rnd5(fromKg(kg,u));
 const fmtW=(kg,u)=>{u=u||prefU();return wIn(kg,u)+' '+u};
 const setTxt=(e,s)=>{const u=e.wu||'kg';const wv=s.w>0?wIn(s.w,u):0;return unitOf(e)==='分鐘'?(s.w>0?s.w+' km · ':'')+s.r+' 分':(wv?wv+(u==='lb'?' lb':'')+(unitOf(e)==='秒'?' ':'×'):'')+s.r+(unitOf(e)==='秒'?'秒':'')};
 
-function options(pat,eq){const n=LIB[pat].n;const l=eq==='gym'?[...n.gym,...n.db]:eq==='db'?[...n.db,...n.bw]:[...n.bw];return [...new Set(l)]}
+function options(pat,eq){const gg=gymOn();if(gg)return gymOptions(pat,gg);const n=LIB[pat].n;const l=eq==='gym'?[...n.gym,...n.db]:eq==='db'?[...n.db,...n.bw]:[...n.bw];return [...new Set(l)]}
 const BWSET=new Set(Object.values(LIB).flatMap(x=>x.n.bw));
 const isBW=name=>BWSET.has(name)&&name!=='引體向上';
 function prescribe(p,pat,j,name){
@@ -363,6 +363,76 @@ async function foodGo(){
   render(true);hydratePhotos();
 }
 
+/* ---------- 我的健身房：依現場器材排課 ---------- */
+const GEQ=[
+ ['自由重量',[['barbell','槓鈴＋槓片'],['rack','深蹲架／蹲舉架'],['benchpress','臥推架'],['bench','訓練椅（平板／可調）'],['db','啞鈴'],['kb','壺鈴']]],
+ ['機械',[['smith','史密斯機'],['cable','滑輪／繩索機'],['latrow','滑輪下拉／坐姿划船機'],['chestpress','胸推機'],['pecdeck','蝴蝶機'],['rowmachine','胸靠／器械划船機'],['legpress','腿推機'],['legmachine','腿伸屈／腿後勾機'],['calf','提踵機'],['pullup','單槓／引體向上架']]],
+ ['有氧',[['treadmill','跑步機'],['bike','飛輪／腳踏車'],['rower','划船機'],['elliptical','滑步機'],['ropes','戰繩']]]];
+const GEQ_ALL=GEQ.flatMap(g=>g[1].map(x=>x[0])),GEQ_LABEL=Object.fromEntries(GEQ.flatMap(g=>g[1]));
+const GPRESET={full:GEQ_ALL,small:['bench','db','cable','latrow','chestpress','legpress','pullup','treadmill','bike'],db:['bench','db']};
+// 每個動作需要的器材："a+b" 都要有，"a|b" 有其一即可；沒列出的（徒手動作）一律可做
+const EXREQ={'槓鈴背蹲舉':'barbell+rack','腿推機':'legpress','哈克深蹲':'legpress','啞鈴高腳杯深蹲':'db|kb','啞鈴前蹲':'db','史密斯深蹲':'smith',
+ '羅馬尼亞硬舉':'barbell','傳統硬舉':'barbell','槓鈴臀推':'barbell+bench','啞鈴羅馬尼亞硬舉':'db','啞鈴臀推':'db+bench',
+ '保加利亞分腿蹲':'bench','啞鈴保加利亞分腿蹲':'db+bench','啞鈴弓箭步':'db','啞鈴登階':'db+bench',
+ '坐姿腿後勾':'legmachine','俯臥腿後勾':'legmachine','單腳啞鈴羅馬尼亞硬舉':'db','啞鈴腿後勾':'db+bench','腿伸屈':'legmachine',
+ '站姿提踵機':'calf','啞鈴單腳提踵':'db',
+ '槓鈴臥推':'barbell+benchpress','器械胸推':'chestpress','啞鈴臥推':'db+bench','上斜啞鈴臥推':'db+bench','史密斯臥推':'smith+bench',
+ '槓鈴站姿肩推':'barbell+rack','坐姿啞鈴肩推':'db+bench','阿諾肩推':'db+bench','史密斯肩推':'smith+bench',
+ '繩索夾胸':'cable','蝴蝶機':'pecdeck','啞鈴飛鳥':'db+bench','繩索側平舉':'cable','啞鈴側平舉':'db',
+ '繩索三頭下壓':'cable','窄握臥推':'barbell+benchpress','過頭啞鈴三頭伸展':'db','啞鈴仰臥三頭伸展':'db+bench',
+ '槓鈴划船':'barbell','坐姿繩索划船':'latrow|cable','胸靠划船':'rowmachine','單臂啞鈴划船':'db+bench','俯身啞鈴划船':'db',
+ '滑輪下拉':'latrow|cable','引體向上':'pullup','啞鈴仰臥拉舉':'db+bench','離心引體向上':'pullup',
+ '繩索面拉':'cable','反向蝴蝶機':'pecdeck','俯身啞鈴反向飛鳥':'db','槓鈴彎舉':'barbell','繩索彎舉':'cable','啞鈴交替彎舉':'db','錘式彎舉':'db',
+ '懸吊抬腿':'pullup','繩索捲腹':'cable','啞鈴側彎':'db|kb',
+ '跑步機':'treadmill','飛輪':'bike','划船機':'rower','滑步機':'elliptical','壺鈴擺盪':'kb','戰繩':'ropes','啞鈴抓舉':'db|kb'};
+const GEXTRA={squat:['史密斯深蹲'],hpush:['史密斯臥推'],vpush:['史密斯肩推']};
+const canDo=(name,have)=>{const r=EXREQ[name];if(!r)return true;return r.split('|').some(alt=>alt.split('+').every(t=>have.has(t)))};
+const gymOn=()=>{const g=S.profile&&S.profile.gym;return g&&g.active!==false&&Array.isArray(g.equip)&&g.equip.length?g:null};
+function gymOptions(pat,g){
+  const n=LIB[pat].n,have=new Set(g.equip);
+  // 先用器材動作（槓鈴、機械、啞鈴），最後才是徒手
+  const l=[...n.gym,...(GEXTRA[pat]||[]),...n.db,...n.bw].filter(x=>canDo(x,have));
+  const pri=x=>BWSET.has(x)&&!EXREQ[x]?1:0;
+  return [...new Set(l)].sort((a,b)=>pri(a)-pri(b));
+}
+function gymCard(){
+  const g=S.profile&&S.profile.gym,E=S.gymEdit;
+  if(E){
+    const sel=new Set(E.equip);
+    return `<div class="card" id="gymCard"><h2>🏋️ 我的健身房</h2>
+    <input class="tx" id="gymName" placeholder="健身房名稱，例如：World Gym 台中文心店" value="${esc(E.name)}">
+    ${S.sample?`<div class="row" style="margin-top:8px"><button class="btn sm acc" data-act="gymAI" ${E.busy?'disabled':''}>${E.busy?'AI 判斷中…':'✦ 讓 AI 猜有哪些器材'}</button></div>`:''}
+    ${E.note?`<div class="hint ${E.conf==='low'?'neutral':''}" style="margin-top:8px">${esc(E.note)}</div>`:''}
+    ${E.err?`<div class="banner" style="margin-top:8px">${esc(E.err)}</div>`:''}
+    <div class="small muted" style="margin-top:10px">勾選這間健身房有的器材（點一下切換）：</div>
+    <div class="chips" style="margin:6px 0 0"><span class="tiny muted" style="align-self:center">快速選：</span><button class="chipbtn" data-act="gymPreset" data-p="full">大型健身房</button><button class="chipbtn" data-act="gymPreset" data-p="small">社區／飯店健身房</button><button class="chipbtn" data-act="gymPreset" data-p="db">只有啞鈴</button><button class="chipbtn" data-act="gymPreset" data-p="none">全部清除</button></div>
+    ${GEQ.map(([grp,items])=>`<div class="tiny muted" style="margin:10px 0 4px">${grp}</div><div class="chips" style="margin:0">${items.map(([k,l])=>`<button class="chipbtn" data-act="gymEq" data-k="${k}" style="${sel.has(k)?'background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700':''}">${sel.has(k)?'✓ ':''}${l}</button>`).join('')}</div>`).join('')}
+    <div class="spacer"></div><div class="row"><button class="btn acc" data-act="gymSave">儲存並重排課表</button>${g?`<button class="btn ghost" data-act="gymCancel">取消</button>`:''}</div></div>`;
+  }
+  if(!g)return `<div class="card" id="gymCard"><div class="row between"><div><b>🏋️ 依你常去的健身房排課</b><div class="small muted">輸入健身房、勾選那邊有的器材，課表只會排你做得到的動作。</div></div><button class="btn sm" data-act="gymEdit">設定</button></div></div>`;
+  const on=g.active!==false;
+  return `<div class="card" id="gymCard"><div class="row between"><div style="min-width:0"><div class="small muted">🏋️ 我的健身房${on?'':'（已暫停）'}</div><b>${esc(g.name||'我的健身房')}</b><div class="tiny muted" style="margin-top:2px">${g.equip.length} 項器材：${g.equip.slice(0,6).map(k=>GEQ_LABEL[k]).join('、')}${g.equip.length>6?'…':''}</div></div><button class="btn sm" data-act="gymEdit">編輯</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="gymToggle">${on?'暫停，改用一般器材設定':'改回依健身房排課'}</button></div></div>`;
+}
+async function gymAI(){
+  const E=S.gymEdit,nm=(($('#gymName')||{}).value||'').trim();E.name=nm;
+  if(!nm){E.err='先輸入健身房名稱';render(true);return}
+  E.busy=true;E.err='';render(true);
+  const codes=GEQ.flatMap(g=>g[1].map(([k,l])=>`${k}=${l}`)).join('、');
+  const prompt=`使用者常去的健身房是：「${nm}」（在台灣）。根據你對這間健身房、這個連鎖品牌或同類型場地的了解，判斷那邊通常有哪些器材。只輸出一個 JSON 物件，不要其他文字。
+器材代號只能從這裡選：${codes}
+格式：{"equip":["代號",...],"confidence":"high 或 medium 或 low","note":"一兩句繁體中文說明：你判斷的依據，以及提醒使用者到現場確認哪些器材"}
+規則：不知道這間的話，依名稱判斷類型（大型連鎖、社區、學校、飯店、24 小時自助等）給最保守、最常見的配置，confidence 設 low。不要編造這間健身房的具體細節。`;
+  try{
+    const r=await S.sample(prompt,{kind:'plan',json:true});const j=parseJSON(r.text||'')||{};
+    const eq=(Array.isArray(j.equip)?j.equip:[]).filter(k=>GEQ_ALL.includes(k));
+    if(!eq.length)throw {code:'parse'};
+    E.equip=[...new Set(eq)];E.conf=['high','medium','low'].includes(j.confidence)?j.confidence:'low';
+    E.note=(E.conf==='high'?'AI 判斷：':'AI 推測（不一定準）：')+str(j.note).slice(0,200)+' 有出入的地方，直接點下面的器材修改。';
+  }catch(e){E.err=e&&e.code==='parse'?'AI 回覆看不懂，請直接勾選器材。':'AI 暫時無法判斷，請直接勾選器材。'}
+  E.busy=false;render(true);
+}
+
 /* ---------- login ---------- */
 const AUTHERR={'auth/invalid-email':'Email 格式不正確。','auth/invalid-credential':'Email 或密碼不正確。','auth/wrong-password':'Email 或密碼不正確。','auth/user-not-found':'找不到這個帳號，要不要先註冊？','auth/email-already-in-use':'這個 Email 已經註冊過了，請直接登入。','auth/weak-password':'密碼至少要 6 個字元。','auth/missing-password':'請輸入密碼。','auth/too-many-requests':'嘗試太多次了，請稍後再試。','auth/popup-closed-by-user':'登入視窗被關閉了，請再試一次。','auth/cancelled-popup-request':'','auth/network-request-failed':'網路連線有問題，請確認後再試。','auth/unauthorized-domain':'這個網址還沒加入 Firebase 授權網域（見部署說明）。','auth/operation-not-allowed':'這種登入方式還沒在 Firebase 開啟（見部署說明）。'};
 const authMsg=e=>AUTHERR[e&&e.code]??('登入失敗：'+((e&&e.code)||'請再試一次'));
@@ -605,7 +675,7 @@ function goalPrompt(text,base){
   return `你是專業的肌力與體能教練兼運動營養師。根據使用者的目標規劃訓練計畫。只輸出一個 JSON 物件，不要任何其他文字、說明或 Markdown 程式碼框。
 
 使用者目標原文：「${text}」
-使用者資料：體重 ${bw||'未提供'} kg；身高 ${p.height||'未提供'} cm；年齡 ${p.age||'未提供'}；性別 ${p.sex==='m'?'男':p.sex==='f'?'女':'未提供'}；經驗 ${LEVEL[p.level]}；器材 ${EQUIP[p.equip]}；每週可練 ${p.days} 天
+使用者資料：體重 ${bw||'未提供'} kg；身高 ${p.height||'未提供'} cm；年齡 ${p.age||'未提供'}；性別 ${p.sex==='m'?'男':p.sex==='f'?'女':'未提供'}；經驗 ${LEVEL[p.level]}；器材 ${gymOn()?'健身房「'+gymOn().name+'」（'+gymOn().equip.map(k=>GEQ_LABEL[k]).join('、')+'）':EQUIP[p.equip]}；每週可練 ${p.days} 天
 近 4 週訓練：${recent||'無紀錄'}
 系統參考計算（數字請以此為基礎，不要偏離太多）：${JSON.stringify(ref)}
 
@@ -619,7 +689,7 @@ JSON 格式：
 "tips":["3–5 條實用建議"]}
 
 schedule 共 ${p.days} 天（weekday：0=週日、1=週一 … 6=週六），同部位不要連續兩天；每天 4–8 個動作，大肌群複合動作排前面；有氧動作 unit 用「分鐘」、sets 用 1。phases 2–4 段。
-動作請優先從下列清單挑選（使用者器材：${EQUIP[p.equip]}）：
+動作${gymOn()?'只能':'請優先'}從下列清單挑選（使用者器材：${gymOn()?'健身房「'+gymOn().name+'」的 '+gymOn().equip.map(k=>GEQ_LABEL[k]).join('、'):EQUIP[p.equip]}）：
 ${lib}`;
 }
 async function makeGoal(){
@@ -874,8 +944,8 @@ function vSession(){
 function vPlan(){
   if(!S.profile)return `<div class="card"><h2>還沒有計畫</h2><p class="muted">先設定基本資料，就會自動產生。</p>${profileForm()}</div>`;
   const p=effP(),P=plan(),wd=new Date().getDay(),g=S.goal,custom=!!(g&&g.active&&g.schedule);
-  let h=goalCard();
-  h+=`<div class="card"><div class="row between"><div><div class="small muted">${g&&g.active?'目標計畫的課表':'你的計畫'}</div><h2 style="margin:2px 0">${custom?'專屬課表 · 每週 '+P.length+' 天':SPLITNAME[p.days]}</h2><div class="small muted">${GOAL[p.goal]} · ${LEVEL[p.level].split('（')[0]} · ${EQUIP[p.equip]}</div></div><button class="btn sm" data-act="tab" data-k="me">調整</button></div>
+  let h=goalCard()+gymCard();
+  h+=`<div class="card"><div class="row between"><div><div class="small muted">${g&&g.active?'目標計畫的課表':'你的計畫'}</div><h2 style="margin:2px 0">${custom?'專屬課表 · 每週 '+P.length+' 天':SPLITNAME[p.days]}</h2><div class="small muted">${GOAL[p.goal]} · ${LEVEL[p.level].split('（')[0]} · ${gymOn()?'🏋️ '+esc(gymOn().name||'我的健身房'):EQUIP[p.equip]}</div></div><button class="btn sm" data-act="tab" data-k="me">調整</button></div>
   ${custom?'':`<p class="small" style="margin:10px 0 0">${planWhy(p)}</p>`}</div>`;
   P.forEach(d=>{
     h+=`<div class="card ${d.weekday===wd?'today-mark':''}"><div class="dayhead"><div><div class="wd">${WD[d.weekday]}${d.weekday===wd?' · 今天':''}</div><h3>${esc(d.name)}</h3></div><span class="small muted">約 ${estMin(d)} 分鐘</span></div>
@@ -984,7 +1054,7 @@ async function askAI(q){
     '你是一位專業、務實、親切的肌力與體能教練。請用繁體中文（台灣用語）回答，具體可執行，用短段落或條列，約 150–300 字，除非使用者要求更詳細。不要做醫療診斷；若提到疼痛、受傷或疾病，提醒先停止相關動作並就醫或找物理治療師。只根據下面提供的資料，資料不足時直接說明並給一般原則。',
     '',
     '【目標】'+(S.goal&&S.goal.active?`${S.goal.summary}（${(FEAS[S.goal.feasible]||[''])[0]}）${S.goal.adjusted_target?'；建議目標：'+S.goal.adjusted_target:''}${S.goal.nutrition&&S.goal.nutrition.calories?'；每日熱量 '+S.goal.nutrition.calories+' 大卡、蛋白質 '+S.goal.nutrition.protein_g+' g':''}`:'無'),
-    '【使用者設定】'+(p?`目標：${GOAL[p.goal]}；經驗：${LEVEL[p.level]}；每週 ${p.days} 天；器材：${EQUIP[p.equip]}；體重：${latestBW()||'未提供'} kg`:'尚未設定'),
+    '【使用者設定】'+(p?`目標：${GOAL[p.goal]}；經驗：${LEVEL[p.level]}；每週 ${p.days} 天；器材：${gymOn()?'常去「'+gymOn().name+'」，有 '+gymOn().equip.map(k=>GEQ_LABEL[k]).join('、')+'（只建議這些器材做得到的動作）':EQUIP[p.equip]}；體重：${latestBW()||'未提供'} kg`:'尚未設定'),
     '【目前計畫】'+(P.length?'\n'+P.map(d=>`${WD[d.weekday]} ${d.name}：`+d.ex.map(e=>`${e.name} ${e.sets}×${e.min}-${e.max}`).join('、')).join('\n'):'無'),
     '【近 4 週訓練紀錄】'+(recent.length?'\n'+recent.map(w=>`${w.date} ${w.name}（${durTxt(w)}）：`+w.ex.map(e=>`${e.name} `+e.sets.map(s=>setTxt(e,s)).join('/')).join('；')).join('\n'):'無紀錄'),
     '【今日飲食】'+(()=>{const t=dayTotals(ds(new Date()));const ml=S.meals.filter(m=>m.date===ds(new Date()));return ml.length?`${ml.length} 餐，約 ${Math.round(t.kcal)} 大卡、蛋白質 ${Math.round(t.protein_g)} g（`+ml.map(m=>m.type+'：'+mealName(m)).join('；')+'）':'尚未記錄'})(),
@@ -1052,6 +1122,17 @@ const ACT={
   exCustom:()=>{const n=$('#custName').value.trim();if(!n){toast('請輸入動作名稱');return}const g=$('#custG').value;
     const cd=g==='體能';S.session.ex.push({name:n,pattern:'',group:g,unit:cd?'分鐘':'次',wu:cd?'kg':(lastUnit(n)||prefU()),target:null,sets:Array.from({length:cd?1:3},()=>({w:'',r:'',done:false}))});saveSession();render(true)},
   finish:()=>finishSession(),
+  gymEdit:()=>{const g=S.profile&&S.profile.gym;S.gymEdit={name:g?g.name:'',equip:g?[...g.equip]:[],note:'',err:'',busy:false};render(true);const c=document.getElementById('gymCard');if(c)c.scrollIntoView({block:'start'})},
+  gymCancel:()=>{S.gymEdit=null;render(true)},
+  gymEq:b=>{const E=S.gymEdit,k=b.dataset.k,n=$('#gymName');if(n)E.name=n.value;E.equip=E.equip.includes(k)?E.equip.filter(x=>x!==k):[...E.equip,k];render(true)},
+  gymPreset:b=>{const E=S.gymEdit,n=$('#gymName');if(n)E.name=n.value;E.equip=b.dataset.p==='none'?[]:[...GPRESET[b.dataset.p]];render(true)},
+  gymAI:()=>{gymAI()},
+  gymSave:()=>{const E=S.gymEdit,n=$('#gymName');E.name=(n?n.value:E.name).trim();
+    if(!E.equip.length){E.err='至少勾選一項器材（沒有器材的話，到「我的」把器材設成「徒手 / 居家」）';render(true);return}
+    const p={...S.profile,gym:{name:E.name||'我的健身房',equip:[...E.equip],active:true,updated:Date.now()},swaps:{}};
+    S.profile=p;put('profile',p);S.gymEdit=null;render(true);toast('已依「'+p.gym.name+'」的器材重排課表');
+    if(S.goal&&S.goal.active&&S.goal.schedule)setTimeout(()=>toast('目標計畫的課表是之前排的，想依新器材重排，到上面按「重新設定目標」'),2600)},
+  gymToggle:()=>{const g=S.profile.gym;const p={...S.profile,gym:{...g,active:g.active===false},swaps:{}};S.profile=p;put('profile',p);render(true);toast(p.gym.active?'已改回依健身房排課':'已改用一般器材設定')},
   foodType:b=>{S.food.type=b.dataset.t;const n=$('#foodNote');if(n)S.food.note=n.value;render(true)},
   foodClear:()=>{S.food.pending=null;render(true)},
   foodGo:()=>{foodGo()},
@@ -1116,6 +1197,7 @@ document.addEventListener('change',ev=>{const t=ev.target;if(t.id==='foodFile'){
 document.addEventListener('input',ev=>{const t=ev.target;if(t.dataset&&t.dataset.in&&S.session){const x=S.session.ex[+t.dataset.e].sets[+t.dataset.s];x[t.dataset.in]=t.value;saveSession()}
   if(t.id==='foodFile')return;
   if(t.id==='foodNote'&&S.food){S.food.note=t.value;return}
+  if(t.id==='gymName'&&S.gymEdit){S.gymEdit.name=t.value;return}
   if(t.id==='progSel'){S.prog={...(S.prog||{}),ex:t.value};render(true);return}
   if(t.id==='aiq')S.ai.q=t.value;if(t.id==='goalText')S.goalDraft=t.value});
 document.addEventListener('submit',ev=>{
